@@ -1,0 +1,19 @@
+# TrueNAS SCALE 24.10+: Apps > Discover Apps > ⋮ (top right) > Install via YAML.
+# Paste this, then change the lines marked CHANGE.
+services:
+  proton-drive-backup:
+    image: ghcr.io/sa0e/proton-drive-backup:latest
+    restart: unless-stopped
+    ports:
+      - "8091:8080"                     # CHANGE the left side if 8091 is taken. UI: http://<truenas-ip>:8091
+    environment:
+      TZ: America/New_York              # CHANGE to your time zone; schedules use it
+      PUID: "568"                       # 568 = TrueNAS "apps" user. Use 0 to read anything (runs as root).
+      PGID: "568"
+      UI_PASSWORD: ""                   # CHANGE: set a password to protect the web UI (user name: anything)
+    volumes:
+      # App state: Proton session, jobs, run logs. Keep it on a dataset so it survives updates.
+      - /mnt/POOL/apps/proton-drive-backup:/config        # CHANGE
+      # Folders the UI can offer for backup. Mount read-only under /data; add as many as you like.
+      - /mnt/POOL/documents:/data/documents:ro            # CHANGE
+      - /mnt/POOL/photos:/data/photos:ro                  # CHANGE (or delete)

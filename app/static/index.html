@@ -1,0 +1,559 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proton Drive Backup</title>
+<style>
+  :root {
+    --bg: #f6f6f9; --panel: #fff; --text: #1d1b22; --muted: #6b6878; --line: #e3e1ea;
+    --accent: #6d4aff; --accent-ink: #fff; --ok: #1f8a4c; --bad: #c2333b; --warn: #a96400;
+    --chip: #efeaff; --code: #f1f0f5; --shadow: 0 1px 2px rgba(20,10,50,.06), 0 4px 16px rgba(20,10,50,.05);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16151b; --panel: #201f27; --text: #ecebf2; --muted: #a29fb1; --line: #34323e;
+      --accent: #8f74ff; --accent-ink: #fff; --ok: #4cc983; --bad: #ff6b72; --warn: #f0a640;
+      --chip: #2e2845; --code: #17161c; --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 24px;
+           background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 650; }
+  header .spacer { flex: 1; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px; display: grid; gap: 24px; }
+  section h2 { font-size: 15px; margin: 0 0 12px; display: flex; align-items: center; gap: 12px; }
+  section h2 .spacer { flex: 1; }
+  .muted { color: var(--muted); }
+  .small { font-size: 12.5px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
+  .job { padding: 16px 18px; display: grid; grid-template-columns: 1fr auto; gap: 6px 16px; }
+  .job + .job { border-top: 1px solid var(--line); }
+  .job .title { font-weight: 600; font-size: 15px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .job .meta { grid-column: 1; display: grid; gap: 3px; }
+  .job .actions { grid-row: 1 / span 2; grid-column: 2; display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; justify-content: flex-end; }
+  .empty { padding: 28px; text-align: center; }
+  code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; }
+  code { background: var(--code); padding: 1px 5px; border-radius: 4px; }
+  button, .btn { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text);
+                 padding: 6px 12px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button.danger { color: var(--bad); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.link { border: 0; background: none; color: var(--accent); padding: 0; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px;
+          font-size: 12px; font-weight: 550; border: 1px solid var(--line); }
+  .pill.ok { color: var(--ok); } .pill.bad { color: var(--bad); } .pill.warn { color: var(--warn); }
+  .pill.run { color: var(--accent); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .pill.run .dot { animation: pulse 1.2s infinite; }
+  @keyframes pulse { 50% { opacity: .25; } }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 9px 14px; border-top: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 550; color: var(--muted); font-size: 12.5px; border-top: 0; }
+  dialog { border: 1px solid var(--line); border-radius: 12px; padding: 0; background: var(--panel); color: var(--text);
+           width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 48px); box-shadow: 0 20px 60px rgba(0,0,0,.25); }
+  dialog::backdrop { background: rgba(10,8,20,.45); }
+  dialog .head { padding: 16px 20px; border-bottom: 1px solid var(--line); display: flex; align-items: center; }
+  dialog .head h3 { margin: 0; font-size: 16px; flex: 1; }
+  dialog .body { padding: 18px 20px; display: grid; gap: 16px; overflow: auto; max-height: calc(100vh - 200px); }
+  dialog .foot { padding: 14px 20px; border-top: 1px solid var(--line); display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+  dialog .foot .err { color: var(--bad); flex: 1; }
+  label.field { display: grid; gap: 5px; font-weight: 550; }
+  label.field .hint, .hint { font-weight: 400; color: var(--muted); font-size: 12.5px; }
+  input[type=text], input[type=time], select { font: inherit; padding: 7px 10px; border-radius: 7px; border: 1px solid var(--line);
+           background: var(--bg); color: var(--text); width: 100%; }
+  input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .row > * { flex: 0 0 auto; }
+  .row .grow { flex: 1 1 200px; }
+  .tree { border: 1px solid var(--line); border-radius: 8px; max-height: 300px; overflow: auto; padding: 6px 4px; background: var(--bg); }
+  .tree ul { list-style: none; margin: 0; padding-left: 18px; }
+  .tree > ul { padding-left: 2px; }
+  .tree li > div { display: flex; align-items: center; gap: 6px; padding: 2px 4px; border-radius: 5px; }
+  .tree li > div:hover { background: var(--chip); }
+  .tree .tw { width: 18px; text-align: center; cursor: pointer; color: var(--muted); user-select: none; border: 0; background: none; padding: 0; }
+  .tree .name { cursor: pointer; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { background: var(--chip); border-radius: 6px; padding: 2px 4px 2px 8px; display: inline-flex; gap: 4px; align-items: center; }
+  .chip button { border: 0; background: none; padding: 0 4px; color: var(--muted); }
+  .crumbs { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
+  .crumbs button { border: 0; background: none; color: var(--accent); padding: 2px 4px; }
+  .folders { border: 1px solid var(--line); border-radius: 8px; max-height: 260px; overflow: auto; background: var(--bg); }
+  .folders button { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; background: none; padding: 7px 12px; }
+  .folders button:hover { background: var(--chip); }
+  pre.log { background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin: 0;
+            max-height: 55vh; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
+  .banner { padding: 12px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); display: flex; gap: 12px; align-items: center; }
+  .banner.warn { border-color: var(--warn); }
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg);
+           padding: 9px 16px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 10; }
+  .toast.show { opacity: 1; }
+  @media (max-width: 640px) {
+    .job { grid-template-columns: 1fr; } .job .actions { grid-row: auto; grid-column: 1; justify-content: flex-start; }
+    .hide-sm { display: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Proton Drive Backup</h1>
+  <span id="account" class="pill">checking…</span>
+  <span class="spacer"></span>
+  <span class="muted small" id="version"></span>
+  <button id="accountBtn" hidden></button>
+</header>
+
+<main>
+  <div id="loginBanner" class="banner warn" hidden>
+    <div style="flex:1"><strong>Not signed in to Proton Drive.</strong>
+      <span class="muted">Sign in once; the session is kept in this app's config volume.</span></div>
+    <button class="primary" onclick="openLogin()">Sign in</button>
+  </div>
+
+  <section>
+    <h2>Backup jobs <span class="spacer"></span><button class="primary" onclick="editJob()">New job</button></h2>
+    <div class="card" id="jobs"><div class="empty muted">Loading…</div></div>
+  </section>
+
+  <section>
+    <h2>Recent runs</h2>
+    <div class="card"><table>
+      <thead><tr><th>Job</th><th>Started</th><th class="hide-sm">Took</th><th>Result</th><th></th></tr></thead>
+      <tbody id="runs"></tbody>
+    </table></div>
+  </section>
+</main>
+
+<!-- job editor -->
+<dialog id="jobDlg">
+  <form method="dialog" onsubmit="return false">
+    <div class="head"><h3 id="jobDlgTitle">New job</h3><button type="button" class="link" onclick="jobDlg.close()">Close</button></div>
+    <div class="body">
+      <label class="field">Name <input type="text" id="jName" placeholder="e.g. Photos"></label>
+
+      <div class="field" style="display:grid;gap:6px">
+        <strong>What to back up</strong>
+        <span class="hint">Tick folders (or files) from the datasets mounted into this app at <code id="dataRoot">/data</code>.
+          Each one is uploaded under its own name.</span>
+        <div class="tree" id="tree"></div>
+        <div class="chips" id="chosen"></div>
+      </div>
+
+      <div class="field" style="display:grid;gap:6px">
+        <strong>Where in Proton Drive</strong>
+        <div class="row">
+          <input type="text" class="grow mono" id="jRemote" value="/my-files/Backups">
+          <button type="button" onclick="openRemote()">Browse…</button>
+        </div>
+        <span class="hint" id="remoteHint"></span>
+      </div>
+
+      <div class="field" style="display:grid;gap:6px">
+        <strong>Schedule</strong>
+        <div class="row">
+          <select id="jPreset" style="width:auto" onchange="syncSchedule()">
+            <option value="manual">Only when I click Run</option>
+            <option value="hourly">Every hour</option>
+            <option value="every6">Every 6 hours</option>
+            <option value="daily">Every day at…</option>
+            <option value="weekly">Every week on…</option>
+            <option value="custom">Custom (cron)</option>
+          </select>
+          <select id="jDow" style="width:auto" onchange="syncSchedule()">
+            <option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option>
+            <option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option>
+          </select>
+          <input type="time" id="jTime" value="03:00" style="width:auto" onchange="syncSchedule()">
+          <input type="text" id="jCron" class="mono" style="width:180px" placeholder="0 3 * * *" oninput="syncSchedule(true)">
+        </div>
+        <span class="hint" id="schedHint"></span>
+      </div>
+
+      <div class="row">
+        <label class="field" style="flex:1 1 260px">When a file changed
+          <select id="jStrategy">
+            <option value="create-new-revision">Upload a new revision (keeps history)</option>
+            <option value="replace">Replace (trash the old copy)</option>
+            <option value="rename">Upload a copy with a new name</option>
+            <option value="skip">Leave the Proton copy alone</option>
+          </select>
+        </label>
+      </div>
+      <div class="row">
+        <label class="row" style="gap:6px"><input type="checkbox" id="jThumbs" checked> Skip thumbnails <span class="hint">(faster)</span></label>
+        <label class="row" style="gap:6px"><input type="checkbox" id="jEnabled" checked> Schedule enabled</label>
+      </div>
+      <p class="hint" style="margin:0">Push only: new files are uploaded and unchanged files are skipped.
+        Nothing is ever deleted from Proton Drive, even if you delete it here.</p>
+    </div>
+    <div class="foot"><span class="err" id="jobErr"></span>
+      <button type="button" class="danger" id="jDelete" onclick="deleteJob()" hidden>Delete</button>
+      <button type="button" onclick="jobDlg.close()">Cancel</button>
+      <button type="button" class="primary" onclick="saveJob()">Save</button></div>
+  </form>
+</dialog>
+
+<!-- remote picker -->
+<dialog id="remoteDlg">
+  <div class="head"><h3>Choose a Proton Drive folder</h3><button class="link" onclick="remoteDlg.close()">Close</button></div>
+  <div class="body">
+    <div class="crumbs" id="crumbs"></div>
+    <div class="folders" id="folders"></div>
+    <div class="row"><input type="text" id="newFolder" class="grow" placeholder="New folder name (created on first run)">
+      <button onclick="useRemote(true)">Use new folder</button></div>
+  </div>
+  <div class="foot"><span class="err" id="remoteErr"></span>
+    <button onclick="remoteDlg.close()">Cancel</button><button class="primary" onclick="useRemote(false)">Use this folder</button></div>
+</dialog>
+
+<!-- login -->
+<dialog id="loginDlg">
+  <div class="head"><h3>Sign in to Proton Drive</h3><button class="link" onclick="closeLogin()">Close</button></div>
+  <div class="body">
+    <p style="margin:0">This runs Proton's own <code>proton-drive auth login</code>. Open the link it shows below in any browser
+      (it can be on another device), sign in there, and this window updates when it's done.</p>
+    <pre class="log" id="loginOut">Starting…</pre>
+  </div>
+  <div class="foot"><span class="err" id="loginErr"></span>
+    <button onclick="cancelLogin()" id="loginCancel">Cancel sign-in</button><button class="primary" onclick="closeLogin()">Done</button></div>
+</dialog>
+
+<!-- log viewer -->
+<dialog id="logDlg" style="width:min(960px, calc(100vw - 32px))">
+  <div class="head"><h3 id="logTitle">Log</h3><button class="link" onclick="logDlg.close()">Close</button></div>
+  <div class="body"><pre class="log mono" id="logOut"></pre></div>
+  <div class="foot"><span class="muted small" id="logMeta" style="flex:1"></span>
+    <button class="danger" id="logCancel" onclick="cancelRun(logRunId)" hidden>Stop this run</button>
+    <button onclick="logDlg.close()">Close</button></div>
+</dialog>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let status = null, jobs = [], editing = null, chosen = new Set(), logRunId = null;
+
+async function api(path, opts = {}) {
+  const init = { method: opts.method || "GET", headers: {} };
+  if (init.method !== "GET") {
+    init.headers["Content-Type"] = "application/json";
+    init.headers["X-Requested-With"] = "pdb";
+    init.body = JSON.stringify(opts.body || {});
+  }
+  const r = await fetch("api/" + path, init);
+  const data = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  return data;
+}
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2600); }
+
+function fmtTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso), now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  return sameDay ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                 : d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+function fmtDur(a, b) {
+  if (!a) return "";
+  const s = Math.max(0, Math.round(((b ? new Date(b) : new Date()) - new Date(a)) / 1000));
+  if (s < 60) return s + "s";
+  if (s < 3600) return Math.floor(s / 60) + "m " + (s % 60) + "s";
+  return Math.floor(s / 3600) + "h " + Math.floor(s % 3600 / 60) + "m";
+}
+function statusPill(r) {
+  if (!r) return `<span class="muted small">never run</span>`;
+  const map = { ok: ["ok", "Done"], failed: ["bad", "Failed"], running: ["run", "Running"], queued: ["warn", "Queued"],
+                cancelled: ["warn", "Stopped"], interrupted: ["bad", "Interrupted"] };
+  const [cls, label] = map[r.status] || ["", r.status];
+  return `<span class="pill ${cls}"><span class="dot"></span>${label}</span>`;
+}
+function describeSchedule(j) {
+  if (!j.schedule) return "Manual only";
+  const p = parseSchedule(j.schedule);
+  const t = p.time;
+  const days = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+  return { hourly: "Every hour", every6: "Every 6 hours", daily: `Daily at ${t}`, weekly: `${days[p.dow]}s at ${t}` }[p.preset]
+    || `<code>${esc(j.schedule)}</code>`;
+}
+
+// ---------- status / header
+async function loadStatus(refresh) {
+  try {
+    status = await api("status" + (refresh ? "?refresh=1" : ""));
+  } catch (e) { $("account").className = "pill bad"; $("account").textContent = "app unreachable"; return; }
+  const a = status.account;
+  $("version").textContent = `CLI ${status.cli_version}`;
+  $("dataRoot").textContent = status.data_root;
+  const btn = $("accountBtn"); btn.hidden = false;
+  if (a.logged_in) {
+    $("account").className = "pill ok"; $("account").innerHTML = `<span class="dot"></span>${esc(a.email || "signed in")}`;
+    btn.textContent = "Sign out"; btn.onclick = logout; $("loginBanner").hidden = true;
+  } else {
+    $("account").className = "pill bad"; $("account").innerHTML = `<span class="dot"></span>not signed in`;
+    btn.textContent = "Sign in"; btn.onclick = openLogin; $("loginBanner").hidden = false;
+  }
+}
+
+// ---------- jobs
+async function loadJobs() {
+  const data = await api("jobs");
+  jobs = data.jobs;
+  const el = $("jobs");
+  if (!jobs.length) {
+    el.innerHTML = `<div class="empty"><p class="muted">No backup jobs yet.</p><button class="primary" onclick="editJob()">Create your first job</button></div>`;
+    return;
+  }
+  el.innerHTML = jobs.map(j => {
+    const lr = j.last_run, busy = lr && (lr.status === "running" || lr.status === "queued");
+    const next = j.next_run ? `next ${fmtTime(j.next_run)}` : (j.schedule && !j.enabled ? "schedule paused" : "");
+    return `<div class="job">
+      <div class="title">${esc(j.name)} ${statusPill(lr)}</div>
+      <div class="actions">
+        <button class="primary" ${busy ? "disabled" : ""} onclick="runJob('${j.id}')">${busy ? "Running…" : "Run now"}</button>
+        <button onclick="editJob('${j.id}')">Edit</button>
+      </div>
+      <div class="meta small">
+        <div>${j.sources.map(s => `<code>${esc(s)}</code>`).join(" ")} → <code>${esc(j.remote)}</code></div>
+        <div class="muted">${describeSchedule(j)}${next ? " · " + next : ""}
+          ${lr && lr.ended ? ` · last run ${fmtTime(lr.started || lr.queued)}` : ""}
+          ${lr && lr.summary && lr.summary.length ? " · " + esc(lr.summary.join(", ")) : ""}
+          ${lr ? ` · <button class="link" onclick="openLog('${lr.id}')">log</button>` : ""}</div>
+      </div></div>`;
+  }).join("");
+}
+
+async function runJob(id) {
+  try { await api(`jobs/${id}/run`, { method: "POST" }); toast("Backup started"); refresh(); }
+  catch (e) { toast(e.message); }
+}
+
+// ---------- runs
+async function loadRuns() {
+  const { runs } = await api("runs?limit=25");
+  $("runs").innerHTML = runs.length ? runs.map(r => `<tr>
+      <td>${esc(r.job_name)} <span class="muted small">${r.trigger === "schedule" ? "scheduled" : "manual"}</span></td>
+      <td>${fmtTime(r.started || r.queued)}</td>
+      <td class="hide-sm">${fmtDur(r.started, r.ended)}</td>
+      <td>${statusPill(r)} <span class="muted small">${esc((r.summary || []).join(", "))}</span></td>
+      <td style="text-align:right"><button class="link" onclick="openLog('${r.id}')">log</button>
+        ${r.status === "running" || r.status === "queued" ? ` · <button class="link" style="color:var(--bad)" onclick="cancelRun('${r.id}')">stop</button>` : ""}</td>
+    </tr>`).join("") : `<tr><td colspan="5" class="muted">No runs yet.</td></tr>`;
+  return runs.some(r => r.status === "running" || r.status === "queued");
+}
+
+async function cancelRun(id) {
+  if (!confirm("Stop this run? Files already uploaded stay uploaded.")) return;
+  try { await api(`runs/${id}/cancel`, { method: "POST" }); toast("Stopping…"); refresh(); } catch (e) { toast(e.message); }
+}
+
+async function openLog(id) {
+  logRunId = id; $("logOut").textContent = "Loading…"; if (!logDlg.open) logDlg.showModal();
+  await refreshLog();
+}
+async function refreshLog() {
+  if (!logDlg.open || !logRunId) return;
+  try {
+    const { run, log } = await api(`runs/${logRunId}/log`);
+    const out = $("logOut"), atBottom = out.scrollTop + out.clientHeight >= out.scrollHeight - 30;
+    $("logTitle").textContent = `${run.job_name}: ${fmtTime(run.started || run.queued)}`;
+    out.textContent = log || (run.status === "queued" ? "Waiting for another run to finish…" : "(no output)");
+    if (atBottom) out.scrollTop = out.scrollHeight;
+    $("logMeta").textContent = `${run.status}${run.exit_code != null ? ` (exit ${run.exit_code})` : ""} · ${fmtDur(run.started, run.ended)}`;
+    $("logCancel").hidden = !(run.status === "running" || run.status === "queued");
+  } catch (e) { $("logOut").textContent = e.message; }
+}
+
+// ---------- job editor
+function parseSchedule(expr) {
+  const f = (expr || "").trim().split(/\s+/);
+  const pad = (n) => String(n).padStart(2, "0");
+  if (!expr) return { preset: "manual" };
+  if (expr === "0 * * * *" || expr === "@hourly") return { preset: "hourly" };
+  if (expr === "0 */6 * * *") return { preset: "every6" };
+  if (f.length === 5 && /^\d+$/.test(f[0]) && /^\d+$/.test(f[1]) && f[2] === "*" && f[3] === "*") {
+    const time = `${pad(f[1])}:${pad(f[0])}`;
+    if (f[4] === "*") return { preset: "daily", time };
+    if (/^[0-7]$/.test(f[4])) return { preset: "weekly", time, dow: +f[4] % 7 };
+  }
+  return { preset: "custom" };
+}
+function buildSchedule() {
+  const p = $("jPreset").value, [h, m] = ($("jTime").value || "03:00").split(":").map(Number);
+  return { manual: "", hourly: "0 * * * *", every6: "0 */6 * * *", daily: `${m} ${h} * * *`,
+           weekly: `${m} ${h} * * ${$("jDow").value}`, custom: $("jCron").value.trim() }[p];
+}
+function syncSchedule(fromCron) {
+  const p = $("jPreset").value;
+  $("jTime").hidden = !(p === "daily" || p === "weekly");
+  $("jDow").hidden = p !== "weekly";
+  $("jCron").hidden = p !== "custom";
+  if (!fromCron && p !== "custom") $("jCron").value = buildSchedule();
+  const tz = status ? status.timezone : "";
+  $("schedHint").innerHTML = p === "custom"
+    ? `Five fields: minute hour day month weekday, e.g. <code>30 2 * * 1-5</code> (2:30 on weekdays). Time zone: ${esc(tz)}.`
+    : (p === "manual" ? "" : `Times are in the app's time zone (${esc(tz)}); set <code>TZ</code> on the app to change it.`);
+}
+
+function editJob(id) {
+  editing = id ? jobs.find(j => j.id === id) : null;
+  const j = editing || { name: "", sources: [], remote: "/my-files/Backups", schedule: "0 3 * * *",
+                         file_strategy: "create-new-revision", skip_thumbnails: true, enabled: true };
+  $("jobDlgTitle").textContent = editing ? `Edit “${editing.name}”` : "New job";
+  $("jName").value = j.name; $("jRemote").value = j.remote; $("jStrategy").value = j.file_strategy;
+  $("jThumbs").checked = j.skip_thumbnails; $("jEnabled").checked = j.enabled;
+  const ps = parseSchedule(j.schedule);
+  $("jPreset").value = ps.preset; if (ps.time) $("jTime").value = ps.time; if (ps.dow != null) $("jDow").value = ps.dow;
+  $("jCron").value = j.schedule;
+  $("jDelete").hidden = !editing; $("jobErr").textContent = "";
+  chosen = new Set(j.sources); renderChosen(); syncSchedule(true); updateRemoteHint();
+  $("tree").innerHTML = ""; const ul = document.createElement("ul"); $("tree").appendChild(ul);
+  loadTree(status ? status.data_root : "/data", ul);
+  jobDlg.showModal();
+}
+
+async function loadTree(path, ul) {
+  ul.innerHTML = `<li class="muted small" style="padding:4px 8px">Loading…</li>`;
+  try {
+    const { entries } = await api("local?path=" + encodeURIComponent(path));
+    ul.innerHTML = "";
+    if (!entries.length) ul.innerHTML = `<li class="muted small" style="padding:4px 8px">(empty)</li>`;
+    if (path === (status && status.data_root) && !entries.length)
+      ul.innerHTML = `<li class="muted small" style="padding:6px 8px">Nothing is mounted at ${esc(path)}. Add a host path to the app's storage settings in TrueNAS.</li>`;
+    for (const e of entries) {
+      const li = document.createElement("li");
+      li.innerHTML = `<div>${e.dir ? `<button type="button" class="tw">▸</button>` : `<span class="tw"></span>`}
+        <input type="checkbox" ${chosen.has(e.path) ? "checked" : ""} ${e.dir && !e.readable ? "disabled title='No permission'" : ""}>
+        <span class="name">${e.dir ? "📁" : "📄"} ${esc(e.name)}</span>${e.dir && !e.readable ? ` <span class="muted small">(no permission)</span>` : ""}</div>`;
+      const cb = li.querySelector("input"), tw = li.querySelector("button.tw");
+      cb.dataset.p = e.path;
+      cb.onchange = () => { cb.checked ? chosen.add(e.path) : chosen.delete(e.path); renderChosen(); };
+      if (e.dir && e.readable) {
+        let sub = null;
+        const toggle = () => {
+          if (!sub) { sub = document.createElement("ul"); li.appendChild(sub); loadTree(e.path, sub); tw.textContent = "▾"; }
+          else { sub.hidden = !sub.hidden; tw.textContent = sub.hidden ? "▸" : "▾"; }
+        };
+        tw.onclick = toggle; li.querySelector(".name").onclick = toggle;
+      }
+      ul.appendChild(li);
+    }
+  } catch (e) { ul.innerHTML = `<li class="small" style="color:var(--bad);padding:4px 8px">${esc(e.message)}</li>`; }
+}
+function renderChosen() {
+  const el = $("chosen");
+  el.innerHTML = [...chosen].sort().map(p => `<span class="chip mono">${esc(p)}<button type="button" title="Remove" data-p="${esc(p)}">×</button></span>`).join("")
+    || `<span class="muted small">Nothing selected yet.</span>`;
+  el.querySelectorAll("button").forEach(b => b.onclick = () => {
+    chosen.delete(b.dataset.p); renderChosen();
+    document.querySelectorAll("#tree input[type=checkbox]").forEach(cb => { cb.checked = chosen.has(cb.dataset.p); });
+  });
+  updateRemoteHint();
+}
+function updateRemoteHint() {
+  const r = $("jRemote").value.replace(/\/+$/, "");
+  const first = [...chosen].sort()[0];
+  $("remoteHint").innerHTML = first
+    ? `e.g. <code>${esc(first)}</code> → <code>${esc(r + "/" + first.split("/").pop())}</code>. Missing folders are created.`
+    : "Must be inside /my-files. Missing folders are created on the first run.";
+}
+$("jRemote").addEventListener("input", updateRemoteHint);
+
+async function saveJob() {
+  const body = { name: $("jName").value, sources: [...chosen], remote: $("jRemote").value, schedule: buildSchedule(),
+                 file_strategy: $("jStrategy").value, skip_thumbnails: $("jThumbs").checked, enabled: $("jEnabled").checked };
+  try {
+    await api(editing ? `jobs/${editing.id}` : "jobs", { method: editing ? "PUT" : "POST", body });
+    jobDlg.close(); toast("Saved"); refresh();
+  } catch (e) { $("jobErr").textContent = e.message; }
+}
+async function deleteJob() {
+  if (!editing || !confirm(`Delete the job “${editing.name}”? Files already in Proton Drive are not touched.`)) return;
+  try { await api(`jobs/${editing.id}`, { method: "DELETE" }); jobDlg.close(); toast("Job deleted"); refresh(); }
+  catch (e) { $("jobErr").textContent = e.message; }
+}
+
+// ---------- remote picker
+let remotePath = "/my-files";
+function openRemote() {
+  remotePath = "/my-files"; $("newFolder").value = ""; $("remoteErr").textContent = "";
+  remoteDlg.showModal(); browseRemote(remotePath);
+}
+async function browseRemote(path) {
+  remotePath = path;
+  const parts = path.split("/").filter(Boolean);
+  $("crumbs").innerHTML = parts.map((p, i) => `<button data-p="/${parts.slice(0, i + 1).join("/")}">${esc(p)}</button>`).join("<span class='muted'>/</span>");
+  $("crumbs").querySelectorAll("button").forEach(b => b.onclick = () => browseRemote(b.dataset.p));
+  $("folders").innerHTML = `<div class="muted small" style="padding:10px 12px">Loading from Proton Drive…</div>`;
+  try {
+    const { folders } = await api("remote?path=" + encodeURIComponent(path));
+    $("folders").innerHTML = folders.length ? "" : `<div class="muted small" style="padding:10px 12px">No folders here.</div>`;
+    for (const f of folders) {
+      const b = document.createElement("button"); b.textContent = "📁 " + f;
+      b.onclick = () => browseRemote(path + "/" + f.replace(/\//g, "\\/"));
+      $("folders").appendChild(b);
+    }
+  } catch (e) { $("folders").innerHTML = `<div class="small" style="color:var(--bad);padding:10px 12px">${esc(e.message)}</div>`; }
+}
+function useRemote(withNew) {
+  let p = remotePath;
+  if (withNew) {
+    const n = $("newFolder").value.trim();
+    if (!n || n.includes("/")) { $("remoteErr").textContent = "Enter a folder name without slashes."; return; }
+    p += "/" + n;
+  }
+  $("jRemote").value = p; updateRemoteHint(); remoteDlg.close();
+}
+
+// ---------- login
+let loginTimer = null;
+async function openLogin() {
+  $("loginOut").textContent = "Starting…"; $("loginErr").textContent = ""; loginDlg.showModal();
+  try { await api("login", { method: "POST" }); } catch (e) { $("loginErr").textContent = e.message; }
+  pollLogin();
+}
+async function pollLogin() {
+  clearTimeout(loginTimer);
+  if (!loginDlg.open) return;
+  try {
+    const v = await api("login");
+    $("loginOut").innerHTML = esc(v.output || "Waiting for Proton…").replace(/https?:\/\/[^\s<]+/g, u => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+    $("loginCancel").hidden = !v.running;
+    if (!v.running && v.exit_code != null) {
+      await loadStatus(true);
+      $("loginErr").textContent = status.account.logged_in ? "" : `Sign-in did not complete (exit ${v.exit_code}).`;
+      if (status.account.logged_in) { $("loginErr").innerHTML = `<span style="color:var(--ok)">Signed in as ${esc(status.account.email || "")}.</span>`; }
+      return;
+    }
+  } catch (e) { $("loginErr").textContent = e.message; }
+  loginTimer = setTimeout(pollLogin, 1500);
+}
+async function cancelLogin() { try { await api("login/cancel", { method: "POST" }); } catch (e) {} }
+function closeLogin() { loginDlg.close(); clearTimeout(loginTimer); loadStatus(true); }
+async function logout() {
+  if (!confirm("Sign out of Proton Drive? Scheduled backups will fail until you sign in again.")) return;
+  try { await api("logout", { method: "POST" }); } catch (e) { toast(e.message); }
+  loadStatus(true);
+}
+
+// ---------- refresh loop
+let timer = null;
+async function refresh() {
+  clearTimeout(timer);
+  let busy = false;
+  try { await loadJobs(); busy = await loadRuns(); } catch (e) { toast(e.message); }
+  refreshLog();
+  timer = setTimeout(refresh, busy || logDlg.open ? 2500 : 15000);
+}
+loadStatus().then(refresh);
+setInterval(() => loadStatus(), 60000);
+</script>
+</body>
+</html>
