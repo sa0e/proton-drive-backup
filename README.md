@@ -8,8 +8,13 @@ because TrueNAS Cloud Sync (rclone) has no working Proton Drive support.
   unchanged files are skipped. Nothing is ever deleted from Proton Drive.
 - **Jobs.** Each job picks one or more folders, a Proton destination under `/my-files`, and a schedule
   (hourly, daily, weekly, any cron expression, or manual only).
-- **Web UI.** Pick folders from a tree, browse your Proton folders, "Run now", follow live logs,
-  stop a run, and sign in to Proton.
+- **Web UI.** Pick folders from a tree, browse your Proton folders, "Run now", stop a run,
+  read run logs, and sign in to Proton.
+- **Live progress.** While a job runs, its row shows a progress bar (bytes and files done, speed,
+  time left, the files in flight) and a collapsible view of the CLI's own terminal output.
+- **Source sizes.** Each job shows how big its folders are (total size, file count, space on disk)
+  and when that was measured. Sizes are measured in the background when a job is saved, after every
+  run, once a day, or when you click "measure now".
 - One run at a time; scheduled runs queue up behind each other.
 
 ## Install on TrueNAS SCALE (24.10 or newer)
@@ -68,6 +73,13 @@ docker run --rm -p 8080:8080 -e PUID=$(id -u) -e PGID=$(id -g) -v "$PWD/.dev/con
 
 ```bash
 python3 -m unittest discover -s tests -v
+```
+
+To try the UI without a Proton account, point the app at the stand-in CLI, which replays a
+recorded upload from `tests/fixtures`:
+
+```bash
+docker run --rm -p 8080:8080 -e PUID=$(id -u) -e PGID=$(id -g) -e PROTON_DRIVE_BIN=/tests/fake_cli.py -v "$PWD/tests:/tests:ro" -v "$PWD/.dev/config:/config" -v "$HOME/Documents:/data/Documents:ro" proton-drive-backup:dev
 ```
 
 `sync.sh` is the original stand-alone script: a one-shot push of one path using the CLI installed on

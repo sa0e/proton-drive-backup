@@ -31,10 +31,12 @@
   .muted { color: var(--muted); }
   .small { font-size: 12.5px; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
-  .job { padding: 16px 18px; display: grid; grid-template-columns: 1fr auto; gap: 6px 16px; }
+  .job { padding: 16px 18px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; }
   .job + .job { border-top: 1px solid var(--line); }
   .job .title { font-weight: 600; font-size: 15px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .job .meta { grid-column: 1; display: grid; gap: 3px; }
+  .job .meta code { white-space: nowrap; display: inline-block; max-width: 100%; overflow: hidden;
+                    text-overflow: ellipsis; vertical-align: bottom; }
   .job .actions { grid-row: 1 / span 2; grid-column: 2; display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; justify-content: flex-end; }
   .empty { padding: 28px; text-align: center; }
   code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; }
@@ -91,11 +93,34 @@
             max-height: 55vh; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
   .banner { padding: 12px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); display: flex; gap: 12px; align-items: center; }
   .banner.warn { border-color: var(--warn); }
+  .progress { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 6px; min-width: 0; }
+  .bar { position: relative; height: 10px; border-radius: 999px; background: var(--chip); overflow: hidden; }
+  .bar > span { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--accent);
+                transition: width .9s linear; }
+  .bar.indeterminate > span { width: 35% !important; transition: none; animation: slide 1.4s ease-in-out infinite; }
+  @keyframes slide { from { left: -35%; } to { left: 100%; } }
+  .progress .line { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: baseline; }
+  .progress .pct { font-weight: 650; font-variant-numeric: tabular-nums; }
+  .progress .nums { font-variant-numeric: tabular-nums; }
+  .progress .files { display: grid; gap: 2px; }
+  .progress .file { display: flex; gap: 8px; align-items: center; min-width: 0; }
+  .progress .file .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+  .progress .file .mini { width: 70px; height: 4px; flex: 0 0 auto; }
+  details.term { margin-top: 2px; }
+  details.term summary { cursor: pointer; color: var(--muted); font-size: 12.5px; width: fit-content;
+                         list-style: none; user-select: none; }
+  details.term summary::-webkit-details-marker { display: none; }
+  details.term summary::before { content: "▸"; display: inline-block; width: 14px; }
+  details.term[open] summary::before { content: "▾"; }
+  details.term summary:hover { color: var(--text); }
+  pre.term-out { margin: 6px 0 0; padding: 10px 12px; border-radius: 8px; background: #0f0e14; color: #d9d6e3;
+                 border: 1px solid #2a2833; font: 12px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+                 max-height: 280px; overflow: auto; white-space: pre; }
   .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg);
            padding: 9px 16px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 10; }
   .toast.show { opacity: 1; }
   @media (max-width: 640px) {
-    .job { grid-template-columns: 1fr; } .job .actions { grid-row: auto; grid-column: 1; justify-content: flex-start; }
+    .job { grid-template-columns: minmax(0, 1fr); } .job .actions { grid-row: auto; grid-column: 1; justify-content: flex-start; }
     .hide-sm { display: none; }
   }
 </style>
@@ -311,23 +336,132 @@ async function loadJobs() {
     el.innerHTML = `<div class="empty"><p class="muted">No backup jobs yet.</p><button class="primary" onclick="editJob()">Create your first job</button></div>`;
     return;
   }
+  // Don't redraw while someone is selecting text in a terminal (it would drop the selection).
+  const sel = getSelection();
+  if (sel && !sel.isCollapsed && sel.anchorNode && sel.anchorNode.parentElement?.closest("pre.term-out")) return;
+  document.querySelectorAll("pre.term-out").forEach(pre => {
+    termScroll[pre.dataset.job] = { top: pre.scrollTop, atBottom: pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8 };
+  });
   el.innerHTML = jobs.map(j => {
     const lr = j.last_run, busy = lr && (lr.status === "running" || lr.status === "queued");
     const next = j.next_run ? `next ${fmtTime(j.next_run)}` : (j.schedule && !j.enabled ? "schedule paused" : "");
     return `<div class="job">
       <div class="title">${esc(j.name)} ${statusPill(lr)}</div>
       <div class="actions">
-        <button class="primary" ${busy ? "disabled" : ""} onclick="runJob('${j.id}')">${busy ? "Running…" : "Run now"}</button>
+        ${busy ? `<button class="danger" onclick="cancelRun('${lr.id}')">Stop</button>`
+               : `<button class="primary" onclick="runJob('${j.id}')">Run now</button>`}
         <button onclick="editJob('${j.id}')">Edit</button>
       </div>
       <div class="meta small">
-        <div>${j.sources.map(s => `<code>${esc(s)}</code>`).join(" ")} → <code>${esc(j.remote)}</code></div>
+        <div>${j.sources.map(s => `<code title="${esc(s)}">${esc(s)}</code>${sourceSize(j, s)}`).join(" ")} → <code title="${esc(j.remote)}">${esc(j.remote)}</code></div>
+        ${sizeLine(j)}
         <div class="muted">${describeSchedule(j)}${next ? " · " + next : ""}
           ${lr && lr.ended ? ` · last run ${fmtTime(lr.started || lr.queued)}` : ""}
           ${lr && lr.summary && lr.summary.length ? " · " + esc(lr.summary.join(", ")) : ""}
           ${lr ? ` · <button class="link" onclick="openLog('${lr.id}')">log</button>` : ""}</div>
-      </div></div>`;
+      </div>${busy ? progressBlock(j.id, lr) : ""}</div>`;
   }).join("");
+  document.querySelectorAll("details.term").forEach(d => {
+    d.ontoggle = () => { d.open ? openTerm.add(d.dataset.job) : openTerm.delete(d.dataset.job); stickTerm(d); };
+    stickTerm(d);
+  });
+  // Bars are re-created on every refresh: start each at its previous width, then move it,
+  // so the CSS transition animates smoothly between polls.
+  requestAnimationFrame(() => document.querySelectorAll(".bar[data-target] > span").forEach(b => {
+    b.style.width = b.parentElement.dataset.target + "%";
+  }));
+}
+
+const lastPct = {}, openTerm = new Set(), termScroll = {};
+function fmtAgo(iso) {
+  const s = Math.max(0, (Date.now() - new Date(iso)) / 1000);
+  if (s < 90) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+function sourceSize(j, src) {
+  // Only worth repeating per source when there is more than one.
+  const e = (j.sizes && j.sizes.sources[src]) || {};
+  if (j.sources.length < 2 || e.bytes == null) return "";
+  return ` <span class="muted nums">${fmtBytes(e.bytes)}</span>`;
+}
+function sizeLine(j) {
+  const z = j.sizes || {}, t = z.total;
+  const btn = `<button class="link" onclick="measureJob('${j.id}')">measure now</button>`;
+  if (z.measuring) {
+    const so = Object.values(z.sources).map(e => e.so_far).filter(Boolean);
+    const b = so.reduce((a, e) => a + e.bytes, 0), f = so.reduce((a, e) => a + e.files, 0);
+    return `<div class="muted">Measuring size…${so.length ? ` <span class="nums">${fmtBytes(b)}, ${f.toLocaleString()} files so far</span>` : ""}</div>`;
+  }
+  if (!t) return `<div class="muted">Size not measured yet · ${btn}</div>`;
+  const errs = Object.values(z.sources).reduce((a, e) => a + (e.errors || 0), 0);
+  return `<div class="muted"><span title="Total of the file sizes: about what gets uploaded">Size <strong class="nums" style="color:var(--text)">${fmtBytes(t.bytes)}</strong></span>
+    · <span class="nums">${t.files.toLocaleString()} files</span>
+    · <span class="nums" title="Space the files take on this NAS, after ZFS compression and including block overhead">${fmtBytes(t.disk)} on disk</span>
+    ${errs ? ` · <span style="color:var(--warn)" title="Some folders or files couldn't be read (permissions?)">${errs} unreadable</span>` : ""}
+    · measured ${fmtAgo(t.measured)} · ${btn}</div>`;
+}
+async function measureJob(id) {
+  try { await api(`jobs/${id}/measure`, { method: "POST" }); refresh(); } catch (e) { toast(e.message); }
+}
+function stickTerm(d) {
+  // Follow new output like a terminal, unless the user scrolled up to read.
+  const pre = d.querySelector("pre"), st = termScroll[d.dataset.job];
+  if (!pre || !d.open) return;
+  pre.scrollTop = !st || st.atBottom ? pre.scrollHeight : st.top;
+}
+function fmtBytes(n) {
+  if (n == null) return "";
+  const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i === 0 ? n : n.toFixed(n < 10 ? 2 : n < 100 ? 1 : 0)) + " " + u[i];
+}
+function fmtSecs(s) {
+  if (s == null) return "";
+  if (s < 60) return `${Math.max(1, s)}s`;
+  if (s < 3600) return `${Math.round(s / 60)} min`;
+  const h = Math.floor(s / 3600), m = Math.round(s % 3600 / 60);
+  return m ? `${h}h ${m}m` : `${h}h`;
+}
+function progressBlock(jobId, run) {
+  const p = run.progress;
+  if (run.status === "queued")
+    return `<div class="progress"><div class="bar"><span style="width:0"></span></div>
+      <div class="muted small">Queued: waiting for another job to finish.</div></div>`;
+  if (!p)
+    return `<div class="progress"><div class="bar indeterminate"><span></span></div>
+      <div class="muted small">Preparing: checking the destination folders…</div></div>`;
+  const known = p.percent != null;
+  const pct = known ? p.percent : 0, prev = lastPct[jobId] ?? pct;
+  lastPct[jobId] = pct;
+  const parts = [];
+  if (known) {
+    parts.push(`<span class="pct">${pct.toFixed(pct < 10 ? 1 : 0)}%</span>`);
+    parts.push(`<span class="nums">${fmtBytes(p.done_bytes)} of ${fmtBytes(p.total_bytes)}</span>`);
+    parts.push(`<span class="nums muted">${p.files_done.toLocaleString()} of ${p.total_files.toLocaleString()} files</span>`);
+  } else {
+    parts.push(`<span class="muted">Counting files…</span>`);
+    parts.push(`<span class="nums muted">${p.files_done.toLocaleString()} files done · ${fmtBytes(p.done_bytes)}</span>`);
+  }
+  if (!p.files_done && !(p.active || []).length) parts.push(`<span class="muted">Checking which files changed…</span>`);
+  if (p.rate) parts.push(`<span class="nums muted">${fmtBytes(p.rate)}/s</span>`);
+  if (known && p.eta != null && pct < 100) parts.push(`<span class="nums muted">about ${fmtSecs(p.eta)} left</span>`);
+  const skipped = (p.counts || {}).Skipped, failed = (p.counts || {}).Failed;
+  if (skipped) parts.push(`<span class="muted">${skipped.toLocaleString()} unchanged</span>`);
+  if (failed) parts.push(`<span style="color:var(--bad)">${failed.toLocaleString()} failed</span>`);
+  const files = (p.active || []).slice(0, 3).map(f => `<div class="file small">
+      <span class="n mono">${esc(f.name)}</span><span class="muted nums">${fmtBytes(f.size)}</span>
+      <div class="bar mini" data-target="${f.percent}"><span style="width:${f.percent}%"></span></div>
+      <span class="nums muted" style="width:44px;text-align:right">${Math.round(f.percent)}%</span></div>`).join("");
+  return `<div class="progress">
+    <div class="bar ${known ? "" : "indeterminate"}" ${known ? `data-target="${pct}"` : ""}><span style="width:${prev}%"></span></div>
+    <div class="line small">${parts.join("")}</div>
+    ${files ? `<div class="files">${files}</div>` : ""}
+    <details class="term" data-job="${jobId}" ${openTerm.has(jobId) ? "open" : ""}>
+      <summary>Terminal output</summary>
+      <pre class="term-out" data-job="${jobId}">${esc(p.terminal || "")}</pre>
+    </details></div>`;
 }
 
 async function runJob(id) {
@@ -342,7 +476,8 @@ async function loadRuns() {
       <td>${esc(r.job_name)} <span class="muted small">${r.trigger === "schedule" ? "scheduled" : "manual"}</span></td>
       <td>${fmtTime(r.started || r.queued)}</td>
       <td class="hide-sm">${fmtDur(r.started, r.ended)}</td>
-      <td>${statusPill(r)} <span class="muted small">${esc((r.summary || []).join(", "))}</span></td>
+      <td>${statusPill(r)} <span class="muted small">${r.progress && r.progress.percent != null
+          ? r.progress.percent.toFixed(0) + "%" : esc((r.summary || []).join(", "))}</span></td>
       <td style="text-align:right"><button class="link" onclick="openLog('${r.id}')">log</button>
         ${r.status === "running" || r.status === "queued" ? ` · <button class="link" style="color:var(--bad)" onclick="cancelRun('${r.id}')">stop</button>` : ""}</td>
     </tr>`).join("") : `<tr><td colspan="5" class="muted">No runs yet.</td></tr>`;
@@ -549,8 +684,9 @@ async function refresh() {
   clearTimeout(timer);
   let busy = false;
   try { await loadJobs(); busy = await loadRuns(); } catch (e) { toast(e.message); }
+  busy = busy || jobs.some(j => j.sizes && j.sizes.measuring);
   refreshLog();
-  timer = setTimeout(refresh, busy || logDlg.open ? 2500 : 15000);
+  timer = setTimeout(refresh, busy ? 1000 : logDlg.open ? 2500 : 15000);
 }
 loadStatus().then(refresh);
 setInterval(() => loadStatus(), 60000);

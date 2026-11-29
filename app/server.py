@@ -8,12 +8,17 @@ from __future__ import annotations
 import base64
 import hmac
 import json
+import fcntl
 import os
+import pty
 import re
+import shlex
 import shutil
 import signal
 import subprocess
+import struct
 import sys
+import termios
 import threading
 import time
 import uuid
@@ -25,6 +30,8 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cron  # noqa: E402
+import progress  # noqa: E402
+import sizes  # noqa: E402
 
 DATA_ROOT = Path(os.environ.get("DATA_ROOT", "/data")).resolve()
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR", "/config"))
@@ -289,6 +296,7 @@ class Runner:
         self.current: subprocess.Popen | None = None
         self.current_run: str | None = None
         self.cancelled: set[str] = set()
+        self.trackers: dict[str, progress.Tracker] = {}
         threading.Thread(target=self._loop, daemon=True, name="runner").start()
 
     def enqueue(self, job_id: str, trigger: str) -> dict:
@@ -356,8 +364,11 @@ class Runner:
                     self.cancelled.discard(run_id)
                 else:
                     status = "ok" if code == 0 else "failed"
+                tracker = self.trackers.pop(run_id, None)
+                stats = tracker.snapshot() if tracker else {}
                 run.update(status=status, ended=now_iso(), exit_code=code,
-                           summary=summarize(read_log(run_id)))
+                           summary=summarize(read_log(run_id)),
+                           total_bytes=stats.get("total_bytes"), total_files=stats.get("total_files"))
                 self.current, self.current_run = None, None
                 store.save_runs()
             log(f"{job['name']}: {status} (exit {code})")
@@ -398,13 +409,68 @@ class Runner:
             cmd.append("-t")
         cmd += [*sources, job["remote"]]
         say("uploading " + ", ".join(sources) + f" -> {job['remote']}")
-        with open(RUNS_DIR / f"{run_id}.log", "a") as f:
-            proc = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
-            with self.cond:
-                self.current, self.current_run = proc, run_id
-            code = proc.wait()
+        tracker = progress.Tracker()
+        with self.cond:
+            self.trackers[run_id] = tracker
+        threading.Thread(target=scan_totals, args=(sources, tracker), daemon=True).start()
+        tracker.note("$ " + shlex.join(["proton-drive", *cmd[1:]]))
+
+        # Run the CLI in a pseudo-terminal: that's the only way it shows live progress.
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 1000, 0, 0))
+        try:
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=slave, stderr=slave,
+                                    close_fds=True, env={**os.environ, "TERM": "xterm-256color"})
+        finally:
+            os.close(slave)
+        with self.cond:
+            self.current, self.current_run = proc, run_id
+        with open(RUNS_DIR / f"{run_id}.log", "a") as f, os.fdopen(master, "rb", buffering=0) as m:
+            while True:
+                try:
+                    chunk = m.read(65536)
+                except OSError:  # EIO: the CLI exited and closed the terminal
+                    break
+                if not chunk:
+                    break
+                text = tracker.feed(chunk.decode("utf-8", errors="replace"))
+                if text:
+                    f.write(text)
+                    f.flush()
+        code = proc.wait()
+        if code == 0:
+            tracker.finish()
         say(f"finished with exit code {code}")
         return code
+
+
+def scan_totals(sources: list[str], tracker: "progress.Tracker") -> None:
+    """Add up what the job covers, so progress can be shown as a share of the total.
+    The per-source numbers also refresh the sizes shown in the job list."""
+    total_bytes = total_files = 0
+    for src in sources:
+        totals = sizes.measure(src)
+        if not totals.get("missing"):
+            size_cache.store(src, totals)
+        total_bytes += totals["bytes"]
+        total_files += totals["files"]
+    tracker.set_totals(total_bytes, total_files)
+
+
+def all_sources() -> set[str]:
+    with state_lock:
+        return {s for j in store.jobs() for s in j["sources"]}
+
+
+def job_sizes(job: dict) -> dict:
+    """Cached size of each source plus a total, for the job list."""
+    per = {s: size_cache.get(s) for s in job["sources"]}
+    known = [e for e in per.values() if "bytes" in e]
+    total = None
+    if len(known) == len(per):
+        total = {k: sum(e.get(k, 0) for e in known) for k in ("bytes", "disk", "files", "folders")}
+        total["measured"] = min(e["measured"] for e in known)
+    return {"sources": per, "total": total, "measuring": any(e.get("measuring") for e in per.values())}
 
 
 def read_log(run_id: str, tail: int | None = None) -> str:
@@ -426,14 +492,25 @@ def summarize(text: str) -> list[str]:
 
 
 runner: Runner
+size_cache: "sizes.SizeCache"
+
+
+def with_progress(run: dict) -> dict:
+    """A copy of a run with live progress attached while it is running."""
+    tracker = runner.trackers.get(run["id"]) if run.get("status") == "running" else None
+    return dict(run, progress=tracker.snapshot()) if tracker else run
 
 
 # ---------------------------------------------------------------- scheduler
 
 def scheduler_loop() -> None:
     due: dict[str, datetime] = {}
+    last_size_check = 0.0
     while True:
         now = datetime.now()
+        if time.time() - last_size_check > 3600:  # re-measure sizes older than a day
+            size_cache.request(sorted(all_sources()))
+            last_size_check = time.time()
         with state_lock:
             jobs = [dict(j) for j in store.jobs()]
         live = set()
@@ -593,7 +670,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if route == ("GET", "jobs"):
             with state_lock:
-                jobs = [dict(j, next_run=next_run(j), last_run=self._last_run(j["id"]))
+                jobs = [dict(j, next_run=next_run(j), last_run=self._last_run(j["id"]), sizes=job_sizes(j))
                         for j in store.jobs()]
             return self._json({"jobs": jobs})
 
@@ -602,6 +679,7 @@ class Handler(BaseHTTPRequestHandler):
             with state_lock:
                 store.jobs().append(job)
                 store.save_config()
+            size_cache.request(job["sources"])
             return self._json(job, 201)
 
         if len(p) >= 2 and p[0] == "jobs":
@@ -614,13 +692,20 @@ class Handler(BaseHTTPRequestHandler):
                 with state_lock:
                     store.config["jobs"] = [new if j["id"] == job["id"] else j for j in store.jobs()]
                     store.save_config()
+                size_cache.request(new["sources"])
+                size_cache.forget_except(all_sources())
                 return self._json(new)
             if route == ("DELETE", "jobs", p[1]):
                 self._body()
                 with state_lock:
                     store.config["jobs"] = [j for j in store.jobs() if j["id"] != job["id"]]
                     store.save_config()
+                size_cache.forget_except(all_sources())
                 return self._json({"ok": True})
+            if route == ("POST", "jobs", p[1], "measure"):
+                self._body()
+                size_cache.request(job["sources"], force=True)
+                return self._json(job_sizes(job), 202)
             if route == ("POST", "jobs", p[1], "run"):
                 self._body()
                 return self._json(runner.enqueue(job["id"], "manual"), 202)
@@ -629,7 +714,8 @@ class Handler(BaseHTTPRequestHandler):
             job_id = q.get("job")
             with state_lock:
                 runs = [r for r in store.runs if not job_id or r["job_id"] == job_id]
-                return self._json({"runs": list(reversed(runs))[:int(q.get("limit", 50))]})
+                runs = list(reversed(runs))[:int(q.get("limit", 50))]
+                return self._json({"runs": [with_progress(r) for r in runs]})
 
         if len(p) == 3 and p[0] == "runs":
             if route == ("GET", "runs", p[1], "log"):
@@ -637,7 +723,7 @@ class Handler(BaseHTTPRequestHandler):
                     run = store.run(p[1])
                 if not run:
                     return self._json({"error": "no such run"}, 404)
-                return self._json({"run": run, "log": read_log(p[1], tail=200_000)})
+                return self._json({"run": with_progress(run), "log": read_log(p[1], tail=200_000)})
             if route == ("POST", "runs", p[1], "cancel"):
                 self._body()
                 runner.cancel(p[1])
@@ -663,16 +749,18 @@ class Handler(BaseHTTPRequestHandler):
 
     @staticmethod
     def _last_run(job_id: str) -> dict | None:
-        return next((r for r in reversed(store.runs) if r["job_id"] == job_id), None)
+        run = next((r for r in reversed(store.runs) if r["job_id"] == job_id), None)
+        return with_progress(run) if run else None
 
 
 CLI_VERSION = "unknown"
 
 
 def main() -> None:
-    global store, runner, CLI_VERSION
+    global store, runner, size_cache, CLI_VERSION
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     store = Store()
+    size_cache = sizes.SizeCache(CONFIG_DIR / "sizes.json")
     runner = Runner()
     CLI_VERSION = cli_version()
     threading.Thread(target=scheduler_loop, daemon=True, name="scheduler").start()
