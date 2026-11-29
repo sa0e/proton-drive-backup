@@ -55,7 +55,18 @@ The UI has no TLS. Keep it on your LAN, or put it behind a reverse proxy if you 
 ## Updating
 
 Images are built by GitHub Actions and published to `ghcr.io/sa0e/proton-drive-backup`.
-In TrueNAS, open the app and use **Update** (or **Pull image** and redeploy).
+
+TrueNAS won't offer an **Update** button for this app: it's a custom app, and the "1.0.0" TrueNAS
+shows is the version of its custom-app wrapper, which never changes. To get a new image, redeploy
+the app: **Apps > Installed > the app > Edit**, then **Save** without changing anything. The
+`pull_policy: always` line in the YAML makes every redeploy download the newest image.
+
+If you installed with an older copy of the YAML that has no `pull_policy` line, add it while you're
+in **Edit**. Or pull the image first from a TrueNAS shell, then redeploy:
+
+```bash
+sudo docker pull ghcr.io/sa0e/proton-drive-backup:latest
+```
 
 The Proton CLI version is pinned by `PROTON_DRIVE_VERSION` in the [`Dockerfile`](Dockerfile).
 To upgrade it, bump that value and push. The build downloads it from Proton and checks it against the

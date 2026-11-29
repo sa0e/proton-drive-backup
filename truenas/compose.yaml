@@ -3,6 +3,7 @@
 services:
   proton-drive-backup:
     image: ghcr.io/sa0e/proton-drive-backup:latest
+    pull_policy: always                 # get the newest image whenever the app is (re)deployed
     restart: unless-stopped
     ports:
       - "8091:8080"                     # CHANGE the left side if 8091 is taken. UI: http://<truenas-ip>:8091
